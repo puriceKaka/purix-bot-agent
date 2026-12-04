@@ -1,5 +1,7 @@
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+
 async function get(path) {
-  const response = await fetch(`/api${path}`, { headers: { Accept: 'application/json' } });
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Accept: 'application/json' } });
   if (response.status === 204) return null;
   if (!response.ok) throw new Error(`API request failed (${response.status})`);
   return response.json();

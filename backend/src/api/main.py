@@ -8,11 +8,12 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from api import db
+from api import config, db
 from api.models import CleanBar, Experiment, ExperimentEvent, ExperimentResult, Symbol
 from api.schemas import (
     BarsResponse,
@@ -31,6 +32,14 @@ app = FastAPI(
     title="PURIX Research API",
     description="Research data and experiment registry. MT5 ingestion and order execution are not enabled.",
     version="0.2.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.allowed_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type"],
 )
 
 
