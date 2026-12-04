@@ -15,7 +15,7 @@
     }
   },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://backend-a7n8.vercel.app/:path*" },
+    { "source": "/api/:path*", "destination": { "service": "backend" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ]
 }

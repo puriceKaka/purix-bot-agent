@@ -17,3 +17,5 @@ __pycache__/
 *.db
 *.log
 npm-debug.log*
+
+.vercel/
