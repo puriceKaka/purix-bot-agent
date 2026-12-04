@@ -179,6 +179,17 @@ export default function App() {
   const [symbolsStatus, setSymbolsStatus] = useState('checking');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState('');
+  const databaseStatus = apiStatus === 'checking'
+    ? 'checking'
+    : apiStatus === 'offline'
+      ? 'unknown'
+      : apiHealth?.db_reachable
+        ? 'connected'
+        : apiHealth?.data_status === 'not_connected'
+          ? 'not_configured'
+          : apiHealth?.data_status === 'unavailable'
+            ? 'unavailable'
+            : 'unknown';
 
   const refreshDashboardData = useCallback(async (showMessage = false) => {
     setRefreshing(true);
@@ -348,10 +359,10 @@ export default function App() {
             <div className="empty-state compact-empty"><div className="empty-state-icon">⌁</div><div><strong>Position status unavailable</strong><p>No account-position feed is connected. This screen cannot confirm whether an external trade is open.</p></div></div>
           </article>
           <article className="panel health-panel" id="data-quality">
-            <div className="panel-heading"><div><h2>System health</h2><p>Research pipeline status</p></div><span className={`status-text ${apiStatus === 'online' ? 'status-api-online' : ''}`}><i /> {apiStatus === 'checking' ? 'CHECKING API' : apiStatus === 'online' ? apiHealth?.db_reachable ? 'API · DATABASE CONNECTED' : 'API ONLINE · DATABASE OFF' : 'API UNAVAILABLE'}</span></div>
+            <div className="panel-heading"><div><h2>System health</h2><p>Research pipeline status</p></div><span className={`status-text ${databaseStatus === 'connected' ? 'status-api-online' : databaseStatus === 'not_configured' || databaseStatus === 'unavailable' ? 'status-api-warning' : ''}`}><i /> {databaseStatus === 'checking' ? 'CHECKING API' : apiStatus === 'offline' ? 'API UNAVAILABLE' : databaseStatus === 'connected' ? 'API ONLINE · DATABASE CONNECTED' : databaseStatus === 'not_configured' ? 'API ONLINE · DATABASE NOT CONFIGURED ON THIS DEPLOYMENT' : databaseStatus === 'unavailable' ? 'API ONLINE · DATABASE CONNECTION FAILED' : 'API ONLINE · DATABASE STATUS UNKNOWN'}</span></div>
             <div className="health-list">
               <div><span><i className="health-icon">◌</i> FastAPI service</span><b className={apiStatus === 'online' ? 'state-connected' : 'state-off'}>{apiStatus === 'checking' ? 'Checking' : apiStatus === 'online' ? 'Online' : 'Unavailable'}</b></div>
-              <div><span><i className="health-icon">◉</i> Database</span><b className={apiHealth?.db_reachable ? 'state-connected' : 'state-pending'}>{apiHealth?.db_reachable ? 'Connected' : 'Not configured'}</b></div>
+              <div><span><i className="health-icon">◉</i> Database</span><b className={databaseStatus === 'connected' ? 'state-connected' : databaseStatus === 'unavailable' ? 'state-off' : 'state-pending'}>{databaseStatus === 'checking' ? 'Checking' : databaseStatus === 'connected' ? 'Connected' : databaseStatus === 'not_configured' ? 'Not configured on this deployment' : databaseStatus === 'unavailable' ? 'Connection failed' : 'Status unknown'}</b></div>
               <div><span><i className="health-icon">◌</i> MT5 terminal</span><b className="state-pending">Not configured</b></div>
               <div><span><i className="health-icon">▤</i> Market history</span><b className="state-pending">Not loaded</b></div>
               <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">Not run</b></div>
