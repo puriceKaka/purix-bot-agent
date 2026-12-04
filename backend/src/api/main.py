@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from collections.abc import Awaitable, Callable, Generator
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ app = FastAPI(
     ),
     version="0.2.0",
 )
+logger = logging.getLogger("purix.mt5_ingest")
 
 app.add_middleware(
     CORSMiddleware,
@@ -388,7 +390,22 @@ def ingest_mt5(
         active_session.commit()
     except SQLAlchemyError as exc:
         active_session.rollback()
-        raise HTTPException(status_code=503, detail="MT5 history could not be saved") from exc
+        original_error = exc.orig
+        diagnostics = getattr(original_error, "diag", None)
+        logger.error(
+            "MT5 ingestion database insert failed request_id=%s error_type=%s sqlstate=%s "
+            "constraint=%s table=%s column=%s",
+            run_id,
+            type(original_error).__name__,
+            getattr(original_error, "sqlstate", None),
+            getattr(diagnostics, "constraint_name", None),
+            getattr(diagnostics, "table_name", None),
+            getattr(diagnostics, "column_name", None),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "MT5 history could not be saved", "reference": str(run_id)},
+        ) from exc
 
     return MT5IngestResponse(
         ingestion_run_id=run_id,
