@@ -51,6 +51,10 @@ Requirements: Python 3.11+, Node.js/npm, and Docker Desktop (or a separately man
 
    Vite serves the frontend at `http://localhost:5174` and proxies `/api` to FastAPI.
 
+## Vercel frontend deployment
+
+The Vercel deployment is the static Vite dashboard only. In the Vercel project settings, set **Root Directory** to the repository root (`.`), then redeploy. The root `vercel.json` selects Vite, runs `npm run build`, and publishes `dist/`. Do not set the Root Directory to `backend`; that makes Vercel scan the Python API and tests as function entrypoints. The Python API and PostgreSQL database are not deployed by this frontend configuration and must be hosted separately before dashboard API requests can succeed.
+
 ## Checks
 
 From the project root with the virtual environment active:
