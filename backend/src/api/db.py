@@ -14,7 +14,8 @@ def create_database_engine(url: str | None = None) -> Engine | None:
     resolved_url = url if url is not None else database_url()
     if not resolved_url:
         return None
-    return create_engine(resolved_url, pool_pre_ping=True, future=True)
+    connect_args = {"prepare_threshold": None} if resolved_url.startswith("postgresql+psycopg://") else {}
+    return create_engine(resolved_url, pool_pre_ping=True, future=True, connect_args=connect_args)
 
 
 engine = create_database_engine()

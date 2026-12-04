@@ -12,8 +12,15 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 
 def database_url() -> str | None:
-    """Return the private database URL, if configured in the environment."""
-    return os.getenv("DATABASE_URL") or None
+    """Return a SQLAlchemy URL using the installed Psycopg 3 driver."""
+    value = os.getenv("DATABASE_URL")
+    if not value:
+        return None
+    if value.startswith("postgresql://"):
+        return value.replace("postgresql://", "postgresql+psycopg://", 1)
+    if value.startswith("postgres://"):
+        return value.replace("postgres://", "postgresql+psycopg://", 1)
+    return value
 
 
 def allowed_origins() -> list[str]:
