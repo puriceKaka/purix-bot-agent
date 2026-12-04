@@ -1,7 +1,12 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
+
+const projectRoot = fileURLToPath(new URL('.', import.meta.url));
+const outputDirectory = fileURLToPath(new URL('./dist', import.meta.url));
 
 export default defineConfig({
+  root: projectRoot,
   plugins: [react()],
   server: {
     host: '0.0.0.0',
@@ -14,5 +19,5 @@ export default defineConfig({
       }
     }
   },
-  build: { outDir: 'dist', emptyOutDir: true }
+  build: { outDir: outputDirectory, emptyOutDir: true }
 });
