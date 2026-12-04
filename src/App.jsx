@@ -38,7 +38,7 @@ const pageDetails = {
     eyebrow: 'PIPELINE MONITORING', title: 'Data quality', description: 'Inspect source coverage and data checks before research uses a dataset.',
     cards: [
       ['MT5 history', 'Not loaded', 'No bars have been ingested.'],
-      ['Timestamp checks', 'Not evaluated', 'Broker timestamp interpretation remains unverified.'],
+      ['Timestamp checks', 'Not evaluated', 'MT5 Python API documents returned bar times as UTC; each upload reports its check status.'],
       ['Spread coverage', 'Not evaluated', 'Spread units and hourly coverage are not confirmed.']
     ]
   },
@@ -68,7 +68,7 @@ function MetricCard({ label, value, detail, icon, tone = '' }) {
   </article>;
 }
 
-function EmptyChart({ savedBars }) {
+function EmptyChart({ savedBars, latestRun }) {
   return <div className="chart-empty">
     <svg className="chart-grid" viewBox="0 0 800 260" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0 35H800M0 95H800M0 155H800M0 215H800" />
@@ -77,7 +77,7 @@ function EmptyChart({ savedBars }) {
     <div className="chart-empty-content">
       <span className="chart-empty-icon">⌁</span>
       <strong>{savedBars ? `${savedBars} recent raw bars received` : 'Price history will appear here'}</strong>
-      <span>{savedBars ? 'Timestamp interpretation is unverified; bars are not ready to plot.' : 'Connect MT5 and collect validated bars to view a chart.'}</span>
+      <span>{savedBars ? (latestRun?.timestamp_status === 'verified' && latestRun?.price_basis_status === 'verified' ? 'Timestamp and Bid price basis verified; a clean chart dataset is still required.' : latestRun?.timestamp_status === 'verified' ? 'Timestamps verified; chart price basis is still unverified.' : 'Data checks are incomplete; bars are not ready to plot.') : 'Connect MT5 and collect closed bars to view a chart.'}</span>
     </div>
     <div className="chart-axis"><span>{savedBars ? 'Raw data · not chart-ready' : 'Waiting for market data'}</span><span>OHLC · M5</span></div>
   </div>;
@@ -86,8 +86,14 @@ function EmptyChart({ savedBars }) {
 function AutomationControl({ ingestionRuns, ingestionStatus }) {
   const [message, setMessage] = useState('');
   const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
+  const latest = ingestionRuns[0];
+  const dataReadiness = latest?.timestamp_status === 'verified' && latest?.price_basis_status === 'verified'
+    ? 'timestamps and Bid price basis verified'
+    : latest?.timestamp_status === 'verified'
+      ? 'timestamps verified · chart price basis still unverified'
+      : 'data checks not complete';
 
-  const requestStart = () => setMessage('Start blocked: the saved MT5 bars are unverified, no strategy has passed validation, and no execution service is connected. No order was sent.');
+  const requestStart = () => setMessage('Start blocked: the bars have not been promoted to a clean research dataset, no strategy has passed validation, and no execution service is connected. No order was sent.');
   const requestStop = () => setMessage('No automation is running, so there are no new orders to stop.');
 
   return <section className="automation-panel panel" aria-labelledby="automation-title">
@@ -107,7 +113,7 @@ function AutomationControl({ ingestionRuns, ingestionStatus }) {
     <div className="automation-grid">
       <div className="automation-readiness">
         <strong>Start requirements</strong>
-        <div><i className="readiness-pending" /><span>MT5 raw history</span><b>{ingestionStatus === 'checking' ? 'Checking' : savedBars ? `${savedBars} recent bars · unverified` : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
+        <div><i className="readiness-pending" /><span>MT5 raw history</span><b>{ingestionStatus === 'checking' ? 'Checking' : savedBars ? `${savedBars} recent bars · ${dataReadiness}` : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
         <div><i className="readiness-pending" /><span>Validated strategy</span><b>Not available</b></div>
         <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Not configured</b></div>
       </div>
@@ -133,8 +139,8 @@ function SectionPage({ page, ingestionRuns, ingestionStatus }) {
       detail.cards[0],
       [
         'Market context',
-        savedBars ? 'Raw data received · unverified' : ingestionStatus === 'checking' ? 'Checking' : 'Unavailable',
-        savedBars ? `${savedBars} new bars across recent uploads. Timestamp interpretation is unverified, so market analysis is not available yet.` : 'Collect closed MT5 bars to begin data checks.',
+        savedBars ? (latestRun?.timestamp_status === 'verified' ? 'Raw data received · timestamp verified' : 'Raw data received · checks pending') : ingestionStatus === 'checking' ? 'Checking' : 'Unavailable',
+        savedBars ? `${savedBars} new bars across recent uploads. ${latestRun?.price_basis_status === 'verified' ? 'MT5 chart mode confirms Bid prices.' : 'MT5 chart mode did not confirm a supported Bid price basis, so the bars remain raw.'}` : 'Collect closed MT5 bars to begin data checks.',
       ],
       detail.cards[2],
     ];
@@ -143,7 +149,7 @@ function SectionPage({ page, ingestionRuns, ingestionStatus }) {
       [
         'Historical data',
         savedBars ? `${savedBars} recent raw bars · not ready` : 'None available',
-        savedBars ? 'Timestamp and price conventions must be checked before bars can enter a backtest.' : 'No market bars have been ingested.',
+        savedBars ? 'Timestamp normalization is automatic for MT5 API data. Bars still need a supported price basis and a clean data snapshot before backtesting.' : 'No market bars have been ingested.',
       ],
       detail.cards[1],
       detail.cards[2],
@@ -155,7 +161,11 @@ function SectionPage({ page, ingestionRuns, ingestionStatus }) {
         savedBars ? `${savedBars} recent raw bars saved` : ingestionStatus === 'checking' ? 'Checking' : 'Not loaded',
         latestRun ? `Latest upload: ${latestRun.symbol_name} ${latestRun.timeframe}. Data is stored raw.` : 'No bars have been ingested.',
       ],
-      detail.cards[1],
+      [
+        'Timestamp checks',
+        latestRun?.timestamp_status === 'verified' ? 'Verified · UTC' : latestRun ? 'Pending' : 'Not evaluated',
+        latestRun?.timestamp_status === 'verified' ? 'MT5 Python API returns bar times in UTC; the ingest now normalizes source epochs accordingly.' : 'Collect with the updated MT5 collector to record the timestamp convention.',
+      ],
       detail.cards[2],
     ];
   }
@@ -379,8 +389,8 @@ export default function App() {
               <div><div className="panel-title-row"><h2>Market analysis</h2></div><p>Price action and research signals</p></div>
               <div className="chart-controls"><button className="symbol-select" type="button" disabled>EUR / USD <span>⌄</span></button><div className="time-select"><button className="selected" type="button">M5</button><button type="button">M15</button><button type="button">H1</button></div></div>
             </div>
-            <EmptyChart savedBars={savedRawBars} />
-            <div className="chart-footer"><span><i className="legend-dot blue" /> Price</span><span><i className="legend-dot cyan" /> Research markers</span><small>{savedRawBars ? 'Chart unavailable until timestamps are verified' : 'Chart data unavailable until connected'}</small></div>
+            <EmptyChart savedBars={savedRawBars} latestRun={ingestionRuns[0]} />
+            <div className="chart-footer"><span><i className="legend-dot blue" /> Price</span><span><i className="legend-dot cyan" /> Research markers</span><small>{savedRawBars ? 'Chart unavailable until supported price basis and clean bars are available' : 'Chart data unavailable until connected'}</small></div>
           </article>
 
           <article className="panel watch-panel">
@@ -390,7 +400,7 @@ export default function App() {
               const name = typeof symbol === 'string' ? symbol : symbol.canonical_name;
               return <div className="market-row" key={name}>
                 <div className="market-instrument"><div className="pair-icon">{name?.slice(0, 3) || '—'}</div><div><strong>{name || 'Unnamed symbol'}</strong><small>{typeof symbol === 'string' ? 'Research instrument' : symbol.broker_symbol || 'MT5 instrument'}</small></div></div>
-                <div className="market-price"><strong>— / —</strong><small>{savedRawBars ? 'Raw only · not verified' : 'Bars unavailable'}</small></div>
+                <div className="market-price"><strong>— / —</strong><small>{savedRawBars ? (ingestionRuns[0]?.timestamp_status === 'verified' ? (ingestionRuns[0]?.price_basis_status === 'verified' ? 'Time and Bid basis verified · raw data' : 'Time verified · raw price basis pending') : 'Raw only · checks pending') : 'Bars unavailable'}</small></div>
               </div>;
             }) : <div className="market-empty"><strong>No market symbols available</strong><span>{apiStatus === 'offline' ? 'FastAPI is not reachable.' : !apiHealth?.db_reachable ? 'The database is not connected.' : symbolsStatus === 'empty' ? 'The database is connected, but no symbols have been added yet.' : symbolsStatus === 'not_connected' ? 'The API has no database session.' : symbolsStatus === 'unavailable' ? 'The database is connected, but symbol data could not be loaded.' : 'Checking symbol data…'}</span></div>}</div>
             <div className="panel-footnote"><span className={`status-dot ${apiStatus === 'online' && apiHealth?.db_reachable ? 'green' : 'amber'}`} /> {apiStatus === 'offline' ? 'Research API unavailable' : apiHealth?.db_reachable ? 'Research data service connected' : 'No database-backed market data'}</div>
@@ -411,7 +421,7 @@ export default function App() {
               <div><span><i className="health-icon">▤</i> Raw market history</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionRuns.length ? `${savedRawBars} recent bars saved` : 'Not loaded'}</b></div>
               <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">Not run</b></div>
             </div>
-            {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> Latest {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · raw timestamps unverified · not ready for charts or backtests</div>}
+            {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> Latest {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · timestamps are normalized as UTC; chart use depends on verified price basis and clean bars</div>}
           </article>
         </section>
 

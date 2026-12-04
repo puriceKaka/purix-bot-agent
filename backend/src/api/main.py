@@ -329,6 +329,7 @@ def ingest_mt5(
 
     symbol_data = payload.symbol.model_dump()
     canonical_name = symbol_data.pop("canonical_name")
+    chart_mode = symbol_data.pop("chart_mode")
     symbol_row = active_session.scalar(select(Symbol).where(Symbol.canonical_name == canonical_name))
     if symbol_row is None:
         symbol_row = Symbol(
@@ -345,6 +346,13 @@ def ingest_mt5(
                 setattr(symbol_row, field, value)
         symbol_row.specification_status = "UNVERIFIED"
         symbol_row.specification_observed_at = datetime.now(UTC)
+    # Preserve the source property used to determine whether MT5 chart bars
+    # represent Bid prices. It is evidence about chart construction, not a
+    # blanket verification of every broker trading specification.
+    symbol_row.metadata_json = {**(symbol_row.metadata_json or {}), "mt5_chart_mode": chart_mode}
+
+    timestamp_status = "VERIFIED"  # MT5 Python API documents returned bar times as UTC.
+    price_basis = "BID" if chart_mode == 0 else "UNVERIFIED"
 
     run_id = uuid4()
     run = IngestionRun(
@@ -358,8 +366,10 @@ def ingest_mt5(
         status="RUNNING",
         source_metadata={
             **payload.source_metadata,
-            "timestamps": "unverified MT5 source epoch",
-            "price_basis": "UNVERIFIED",
+            "timestamps": "UTC per official MetaTrader 5 Python API documentation",
+            "timestamp_status": timestamp_status,
+            "price_basis": price_basis,
+            "price_basis_status": "VERIFIED" if price_basis == "BID" else "UNVERIFIED",
         },
     )
     active_session.add(run)
@@ -370,10 +380,10 @@ def ingest_mt5(
             **bar.model_dump(),
             "symbol_id": symbol_row.id,
             "timeframe": payload.timeframe,
-            "source_timezone": None,
-            "normalized_time_utc": None,
-            "time_status": "UNVERIFIED",
-            "price_basis": "UNVERIFIED",
+            "source_timezone": "UTC",
+            "normalized_time_utc": datetime.fromtimestamp(bar.source_timestamp, UTC),
+            "time_status": timestamp_status,
+            "price_basis": price_basis,
             "source_name": "MT5",
             "snapshot_id": str(run_id),
             "ingestion_run_id": run_id,
@@ -387,8 +397,7 @@ def ingest_mt5(
             .on_conflict_do_nothing(constraint="uq_raw_bars_source_bar")
             .returning(RawBar.source_timestamp)
         )
-        inserted_timestamps = active_session.execute(statement).scalars().all()
-        inserted = len(inserted_timestamps)
+        inserted = len(active_session.execute(statement).scalars().all())
         run.rows_inserted = inserted
         run.rows_duplicate = len(values) - inserted
         run.status = "SUCCEEDED"
@@ -449,7 +458,8 @@ def ingestion_runs(
                 "status": row.status,
                 "started_at": row.started_at,
                 "finished_at": row.finished_at,
-                "timestamp_status": "unverified",
+                "timestamp_status": (row.source_metadata or {}).get("timestamp_status", "UNVERIFIED").lower(),
+                "price_basis_status": (row.source_metadata or {}).get("price_basis_status", "UNVERIFIED").lower(),
             }
             for row in rows
         ],

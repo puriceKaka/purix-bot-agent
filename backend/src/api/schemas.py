@@ -77,6 +77,7 @@ class MT5SymbolIn(BaseModel):
     volume_step: float | None = Field(default=None, gt=0)
     volume_max: float | None = Field(default=None, gt=0)
     spread_floating: bool | None = None
+    chart_mode: int | None = Field(default=None, ge=0, le=1)
 
 
 class MT5BarIn(BaseModel):
