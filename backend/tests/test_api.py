@@ -2,10 +2,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import db
-from api.main import app
+from api.main import app as api_app
 from api.schemas import ExperimentCreate
 
-client = TestClient(app)
+client = TestClient(api_app)
 
 
 def test_health_reports_database_not_configured(monkeypatch) -> None:
@@ -16,6 +16,16 @@ def test_health_reports_database_not_configured(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json()["db_reachable"] is False
+    assert response.json()["data_status"] == "not_connected"
+
+
+def test_health_works_with_vercel_api_prefix(monkeypatch) -> None:
+    monkeypatch.setattr(db, "engine", None)
+    monkeypatch.setattr(db, "SessionFactory", None)
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
     assert response.json()["data_status"] == "not_connected"
 
 
