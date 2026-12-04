@@ -381,8 +381,14 @@ def ingest_mt5(
         for bar in payload.bars
     ]
     try:
-        statement = pg_insert(RawBar).values(values).on_conflict_do_nothing(constraint="uq_raw_bars_source_bar")
-        inserted = active_session.execute(statement).rowcount or 0
+        statement = (
+            pg_insert(RawBar)
+            .values(values)
+            .on_conflict_do_nothing(constraint="uq_raw_bars_source_bar")
+            .returning(RawBar.source_timestamp)
+        )
+        inserted_timestamps = active_session.execute(statement).scalars().all()
+        inserted = len(inserted_timestamps)
         run.rows_inserted = inserted
         run.rows_duplicate = len(values) - inserted
         run.status = "SUCCEEDED"
