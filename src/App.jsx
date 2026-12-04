@@ -220,8 +220,6 @@ export default function App() {
         || symbolsResult.status !== 'fulfilled'
       ) {
         setRefreshMessage('Sorry, something went wrong. Please try again.');
-      } else {
-        setRefreshMessage('Backend and database status refreshed. This does not import new MT5 market data.');
       }
     }
     setRefreshing(false);
