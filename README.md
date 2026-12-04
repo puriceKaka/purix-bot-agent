@@ -70,6 +70,12 @@ mypy backend/src/api
 The experiment registry requires a hypothesis identifier, source commit, data snapshot ID, config hash, preregistration hash when available, and fixed seed. Results are stored by split and cost scenario. A stored experiment record is an audit trail; it does not mean the hypothesis passed validation.
 
 MT5 is intended to run only in the Windows ingestion/execution environment. Broker-specific symbol names, specifications, timestamp behavior, and spread interpretation remain unverified until a human runs the agreed MT5 discovery step and supplies its report. Do not enable automation or use live funds based on this scaffold. Any future execution service must be separately implemented with explicit authorization, demo validation, tested risk limits, and a kill switch.
+
+## Position sizing preflight (not an executor)
+
+`collector/risk_sizing.py` contains a fail-closed candidate-size calculator. It uses `order_calc_profit` to calculate one-lot stop loss in account currency, adds caller-supplied measured round-trip commission and slippage, floors volume to the MT5 step, applies a caller-supplied hard lot cap, and checks estimated margin. It returns `READY_FOR_REVIEW`, `SKIP`, or `HALT`; it never calls `order_send` and is not connected to the dashboard or candle collector. A `READY_FOR_REVIEW` result is only a sizing result, not a validated strategy or permission to trade.
+
+The risk fraction (0.25%) and margin fraction (80%) are code constants. The broker-specific `MAX_LOTS_HARD_CAP`, commission, and slippage must be measured/configured by the caller; absent cost inputs or a missing hard cap halt sizing. Stop fills can still exceed the estimate because of gaps and execution slippage. This project still has no order executor, durable trade log, kill switch, or end-to-end demo validation.
 # Read-only MT5 demo history collector
 
 The dashboard/backend runs on Vercel, so it cannot read the MT5 terminal installed on your Windows computer. `collector/mt5_readonly.py` is the local bridge: it reads closed candles and symbol specifications from an already-open MT5 **demo** terminal and sends them to the protected `/api/ingest/mt5` endpoint. It has no order-placement code and does not send your MT5 password, account number, or balance.
