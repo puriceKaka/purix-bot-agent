@@ -186,6 +186,51 @@ def bars(
     )
 
 
+@app.get("/raw-bars")
+def raw_bars(
+    symbol: str = Query(min_length=1, max_length=32),
+    timeframe: Literal["M1", "M5", "H1"] = "M5",
+    limit: int = Query(default=500, ge=1, le=5000),
+    session: Session | None = Depends(optional_session),
+) -> dict[str, object]:
+    """Read the exact ingested MT5 bars, including bars not yet eligible for research."""
+    if session is None:
+        return {"data_status": "not_connected", "bars": []}
+    try:
+        rows = session.execute(
+            select(RawBar, Symbol.canonical_name)
+            .join(Symbol, Symbol.id == RawBar.symbol_id)
+            .where(Symbol.canonical_name == symbol, RawBar.timeframe == timeframe)
+            .order_by(RawBar.source_timestamp.desc())
+            .limit(limit)
+        ).all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Raw market history could not be loaded") from exc
+
+    return {
+        "data_status": "real",
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "bars": [
+            {
+                "time": bar.normalized_time_utc or datetime.fromtimestamp(bar.source_timestamp, UTC),
+                "symbol": canonical_name,
+                "timeframe": bar.timeframe,
+                "open": float(bar.open),
+                "high": float(bar.high),
+                "low": float(bar.low),
+                "close": float(bar.close),
+                "tick_volume": bar.tick_volume,
+                "spread_points": bar.spread_points,
+                "timestamp_status": bar.time_status.lower(),
+                "price_basis": bar.price_basis.lower(),
+                "source": bar.source_name,
+            }
+            for bar, canonical_name in reversed(rows)
+        ],
+    }
+
+
 @app.get("/experiments", response_model=ExperimentListResponse)
 def list_experiments(
     limit: int = Query(default=100, ge=1, le=500),

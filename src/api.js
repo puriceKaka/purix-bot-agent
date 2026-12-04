@@ -13,6 +13,11 @@ export const getBars = (params) => {
   const query = new URLSearchParams(params);
   return get(`/bars?${query.toString()}`);
 };
+export const getRawBars = (symbol, timeframe = 'M5', limit = 500) => {
+  const query = new URLSearchParams({ symbol, timeframe, limit: String(limit) });
+  return get(`/raw-bars?${query.toString()}`);
+};
 export const getIngestionRuns = () => get('/ingestion-runs');
+export const getExperiments = () => get('/experiments');
 export const getCandleBaseline = () => get('/research/candle-baseline?symbol=EURUSD&timeframe=M5');
 export const getLatestIntegrity = () => get('/integrity/latest');

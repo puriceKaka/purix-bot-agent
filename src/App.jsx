@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getCandleBaseline, getHealth, getIngestionRuns, getSymbols } from './api.js';
+import { getCandleBaseline, getExperiments, getHealth, getIngestionRuns, getRawBars, getSymbols } from './api.js';
 
 const navItems = [
   ['Overview', '◫', '#overview'],
@@ -68,18 +68,30 @@ function MetricCard({ label, value, detail, icon, tone = '' }) {
   </article>;
 }
 
-function EmptyChart({ savedBars, latestRun }) {
+function EmptyChart({ bars, loadStatus }) {
+  const closes = bars.map(bar => Number(bar.close)).filter(Number.isFinite);
+  const min = closes.length ? Math.min(...closes) : 0;
+  const max = closes.length ? Math.max(...closes) : 0;
+  const spread = max - min || Math.max(Math.abs(max) * 0.0001, 0.00001);
+  const points = closes.map((close, index) => {
+    const x = closes.length < 2 ? 400 : 16 + (index / (closes.length - 1)) * 768;
+    const y = 220 - ((close - min) / spread) * 190;
+    return `${x},${y}`;
+  }).join(' ');
+  const latest = bars.at(-1);
+  const basis = latest?.price_basis?.toUpperCase() || 'UNVERIFIED';
+  const priceDigits = latest ? Math.min(8, Math.max(2, String(latest.close).split('.')[1]?.length || 2)) : 5;
   return <div className="chart-empty">
     <svg className="chart-grid" viewBox="0 0 800 260" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0 35H800M0 95H800M0 155H800M0 215H800" />
       <path className="chart-dash" d="M0 130H800" />
+      {points && <polyline points={points} fill="none" stroke="#2563eb" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
     </svg>
     <div className="chart-empty-content">
-      <span className="chart-empty-icon">⌁</span>
-      <strong>{savedBars ? `${savedBars} recent raw bars received` : 'Price history will appear here'}</strong>
-      <span>{savedBars ? (latestRun?.timestamp_status === 'verified' && latestRun?.price_basis_status === 'verified' ? 'Timestamp and Bid price basis verified; a clean chart dataset is still required.' : latestRun?.timestamp_status === 'verified' ? 'Timestamps verified; chart price basis is still unverified.' : 'Data checks are incomplete; bars are not ready to plot.') : 'Connect MT5 and collect closed bars to view a chart.'}</span>
+      {!closes.length && <><span className="chart-empty-icon">⌁</span><strong>{loadStatus === 'checking' ? 'Loading saved MT5 candles…' : loadStatus === 'error' ? 'Could not load saved MT5 candles' : loadStatus === 'not_connected' ? 'Research database is not connected' : 'No saved MT5 M5 candles for EURUSD yet'}</strong><span>{loadStatus === 'error' ? 'Refresh the dashboard or check the research API/database connection.' : loadStatus === 'not_connected' ? 'Connect the research database to read stored candle history.' : 'Run the local MT5 demo collector to upload closed candles.'}</span></>}
     </div>
-    <div className="chart-axis"><span>{savedBars ? 'Raw data · not chart-ready' : 'Waiting for market data'}</span><span>OHLC · M5</span></div>
+    {latest && <div className="chart-live-price"><strong>{Number(latest.close).toFixed(priceDigits)}</strong><span>LAST CLOSED M5 · {basis} PRICE BASIS</span><small>{new Date(latest.time).toLocaleString()}</small></div>}
+    <div className="chart-axis"><span>{latest ? `${bars.length} saved raw candles · source ${latest.source || 'MT5'}` : 'MT5 closed candle history'}</span><span>EURUSD · M5</span></div>
   </div>;
 }
 
@@ -114,8 +126,8 @@ function AutomationControl({ ingestionRuns, ingestionStatus, baselineReport }) {
       <div className="automation-readiness">
         <strong>Start requirements</strong>
         <div><i className="readiness-pending" /><span>MT5 raw history</span><b>{ingestionStatus === 'checking' ? 'Checking' : savedBars ? `${savedBars} recent bars · ${dataReadiness}` : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
-        <div><i className="readiness-pending" /><span>Candle strategy</span><b>{baselineReport?.status === 'research_only' ? 'Research result · not approved' : baselineReport?.status === 'insufficient_data' ? `Needs ${baselineReport.minimum_bars} clean bars` : 'Not evaluated'}</b><small>{baselineReport?.message || 'No cleaned M5 data is available yet for the candle baseline.'}</small></div>
-        <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Missing</b><small>No risk policy is configured, and no order execution service exists.</small></div>
+        <div><i className="readiness-pending" /><span>Candle strategy</span><b>{baselineReport?.status === 'research_only' ? 'Research result · not approved' : baselineReport?.status === 'insufficient_data' ? `Needs ${baselineReport.minimum_bars} clean bars` : 'Awaiting verified research candles'}</b><small>{baselineReport?.message || 'Raw candles are displayed for inspection; the strategy uses only clean Bid candles.'}</small></div>
+        <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Preflight coded · execution not connected</b><small>Risk sizing exists as a review-only calculator; no order service, trade log, or kill switch is connected.</small></div>
       </div>
       <div className="automation-trade">
         <strong>Latest decision</strong>
@@ -128,19 +140,20 @@ function AutomationControl({ ingestionRuns, ingestionStatus, baselineReport }) {
   </section>;
 }
 
-function SectionPage({ page, ingestionRuns, ingestionStatus, baselineReport }) {
+function SectionPage({ page, ingestionRuns, ingestionStatus, baselineReport, experiments, experimentsStatus, rawBarsBySymbol }) {
   const detail = pageDetails[page];
   if (!detail) return null;
   const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
   const latestRun = ingestionRuns[0];
   let cards = detail.cards;
   if (page === '#research') {
+    const lastRaw = rawBarsBySymbol.EURUSD?.at(-1);
     cards = [
       detail.cards[0],
       [
         'Market context',
-        savedBars ? (latestRun?.timestamp_status === 'verified' ? 'Raw data received · timestamp verified' : 'Raw data received · checks pending') : ingestionStatus === 'checking' ? 'Checking' : 'Unavailable',
-        savedBars ? `${savedBars} new bars across recent uploads. ${latestRun?.price_basis_status === 'verified' ? 'MT5 chart mode confirms Bid prices.' : 'MT5 chart mode did not confirm a supported Bid price basis, so the bars remain raw.'}` : 'Collect closed MT5 bars to begin data checks.',
+        lastRaw ? `EURUSD close ${Number(lastRaw.close).toFixed(5)}` : savedBars ? 'MT5 bars saved · M5 price not found' : ingestionStatus === 'checking' ? 'Reading saved MT5 history' : 'No EURUSD M5 candle stored',
+        lastRaw ? `Last closed candle ${new Date(lastRaw.time).toLocaleString()} · ${lastRaw.price_basis.toUpperCase()} price basis. Raw candle data is displayed; strategy eligibility still requires verified Bid candles.` : savedBars ? 'Saved uploads exist, but this symbol/timeframe has no matching raw candle.' : 'Start the local MT5 demo collector and upload closed M5 candles.',
       ],
       detail.cards[2],
     ];
@@ -163,6 +176,8 @@ function SectionPage({ page, ingestionRuns, ingestionStatus, baselineReport }) {
       ],
     ];
   } else if (page === '#data-quality') {
+    const qualityBars = rawBarsBySymbol.EURUSD || [];
+    const spreadCount = qualityBars.filter(bar => bar.spread_points !== null && bar.spread_points !== undefined).length;
     cards = [
       [
         'MT5 history',
@@ -174,7 +189,26 @@ function SectionPage({ page, ingestionRuns, ingestionStatus, baselineReport }) {
         latestRun?.timestamp_status === 'verified' ? 'Verified · UTC' : latestRun ? 'Pending' : 'Not evaluated',
         latestRun?.timestamp_status === 'verified' ? 'MT5 Python API returns bar times in UTC; the ingest now normalizes source epochs accordingly.' : 'Collect with the updated MT5 collector to record the timestamp convention.',
       ],
-      detail.cards[2],
+      [
+        'Spread observations',
+        qualityBars.length ? `${spreadCount}/${qualityBars.length} M5 bars have source spread values` : 'No saved M5 spread observations',
+        qualityBars.length ? 'Values are copied from MT5 bars in source points; broker point conversion and spread execution cost are not yet verified.' : 'Collect MT5 M5 candles to populate the source spread field.',
+      ],
+    ];
+  } else if (page === '#experiments') {
+    const latestExperiment = experiments[0];
+    cards = [
+      [
+        'Registered hypotheses',
+        experimentsStatus === 'loaded' ? `${experiments.length} recorded` : experimentsStatus === 'error' ? 'Registry query failed' : 'Registry not connected',
+        experiments.length ? `${experiments.filter(item => item.status === 'SUCCEEDED').length} completed · ${experiments.filter(item => item.status === 'FAILED').length} failed · ${experiments.filter(item => item.status === 'QUEUED' || item.status === 'RUNNING').length} queued/running.` : 'The live registry currently contains no experiment records.',
+      ],
+      [
+        'Most recent experiment',
+        latestExperiment ? latestExperiment.name : 'No experiment records',
+        latestExperiment ? `${latestExperiment.status} · created ${new Date(latestExperiment.created_at).toLocaleString()} · ${latestExperiment.hypothesis_id}` : 'Register a preregistered research hypothesis before running a trial.',
+      ],
+      ['Holdout access', 'Not implemented', 'The application has no holdout access-control service; stored results do not establish an approved strategy.'],
     ];
   }
   return <div className="page section-page" id={page.slice(1)}>
@@ -229,6 +263,10 @@ export default function App() {
   const [apiHealth, setApiHealth] = useState(null);
   const [ingestionRuns, setIngestionRuns] = useState([]);
   const [baselineReport, setBaselineReport] = useState(null);
+  const [rawBarsBySymbol, setRawBarsBySymbol] = useState({});
+  const [rawBarsStatus, setRawBarsStatus] = useState('checking');
+  const [experiments, setExperiments] = useState([]);
+  const [experimentsStatus, setExperimentsStatus] = useState('checking');
   const [ingestionStatus, setIngestionStatus] = useState('checking');
   const [apiStatus, setApiStatus] = useState('checking');
   const [marketSymbols, setMarketSymbols] = useState([]);
@@ -250,11 +288,19 @@ export default function App() {
 
   const refreshDashboardData = useCallback(async (showMessage = false) => {
     setRefreshing(true);
+    setRawBarsStatus('checking');
     if (showMessage) setRefreshMessage('');
-    const [healthResult, symbolsResult, ingestionResult, baselineResult] = await Promise.allSettled([
-      getHealth(), getSymbols(), getIngestionRuns(), getCandleBaseline(),
+    const [healthResult, symbolsResult, ingestionResult, baselineResult, experimentsResult] = await Promise.allSettled([
+      getHealth(), getSymbols(), getIngestionRuns(), getCandleBaseline(), getExperiments(),
     ]);
     setBaselineReport(baselineResult.status === 'fulfilled' ? baselineResult.value : null);
+    if (experimentsResult.status === 'fulfilled' && experimentsResult.value?.data_status === 'real') {
+      setExperiments(experimentsResult.value.experiments || []);
+      setExperimentsStatus('loaded');
+    } else {
+      setExperiments([]);
+      setExperimentsStatus(experimentsResult.status === 'rejected' ? 'error' : 'not_connected');
+    }
 
     if (healthResult.status === 'fulfilled') {
       setApiHealth(healthResult.value);
@@ -272,6 +318,26 @@ export default function App() {
       setMarketSymbols([]);
       setSymbolsStatus(symbolsResult.status === 'fulfilled' ? symbolsResult.value?.data_status || 'unavailable' : 'unavailable');
     }
+
+    const symbolsForPrices = symbolsResult.status === 'fulfilled' && symbolsResult.value?.data_status === 'real'
+      ? (symbolsResult.value.symbols || []).map(item => typeof item === 'string' ? item : item.canonical_name).filter(Boolean)
+      : [];
+    const symbolsToLoad = [...new Set([...symbolsForPrices, 'EURUSD'])];
+    const rawResults = await Promise.allSettled(symbolsToLoad.map(symbol => getRawBars(symbol, 'M5', 500)));
+    const nextRawBars = {};
+    rawResults.forEach((result, index) => {
+      if (result.status === 'fulfilled' && result.value?.data_status === 'real') {
+        nextRawBars[symbolsToLoad[index]] = result.value.bars || [];
+      }
+    });
+    setRawBarsBySymbol(nextRawBars);
+    setRawBarsStatus(
+      rawResults.some(result => result.status === 'fulfilled' && result.value?.data_status === 'real')
+        ? 'loaded'
+        : rawResults.some(result => result.status === 'fulfilled' && result.value?.data_status === 'not_connected')
+          ? 'not_connected'
+          : 'error',
+    );
 
     if (ingestionResult.status === 'fulfilled' && ingestionResult.value?.data_status === 'real') {
       setIngestionRuns(ingestionResult.value.runs || []);
@@ -295,6 +361,8 @@ export default function App() {
 
   useEffect(() => {
     refreshDashboardData();
+    const refreshTimer = window.setInterval(() => refreshDashboardData(), 30000);
+    return () => window.clearInterval(refreshTimer);
   }, [refreshDashboardData]);
 
   const changeTheme = (nextTheme) => {
@@ -401,18 +469,18 @@ export default function App() {
               <div><div className="panel-title-row"><h2>Market analysis</h2></div><p>Price action and research signals</p></div>
               <div className="chart-controls"><button className="symbol-select" type="button" disabled>EUR / USD <span>⌄</span></button><div className="time-select"><button className="selected" type="button">M5</button><button type="button">M15</button><button type="button">H1</button></div></div>
             </div>
-            <EmptyChart savedBars={savedRawBars} latestRun={ingestionRuns[0]} />
-            <div className="chart-footer"><span><i className="legend-dot blue" /> Price</span><span><i className="legend-dot cyan" /> Research markers</span><small>{savedRawBars ? 'Chart unavailable until supported price basis and clean bars are available' : 'Chart data unavailable until connected'}</small></div>
+            <EmptyChart bars={rawBarsBySymbol.EURUSD || []} loadStatus={rawBarsStatus} />
+            <div className="chart-footer"><span><i className="legend-dot blue" /> MT5 candle close</span><span><i className="legend-dot cyan" /> Research markers require clean data</span><small>Raw history display · not a live tick feed</small></div>
           </article>
 
           <article className="panel watch-panel">
             <div className="panel-heading"><div><h2>Market watch</h2><p>Configured research instruments</p></div><button className="text-button" type="button" disabled>View all <span>→</span></button></div>
-            <div className="market-table-head"><span>INSTRUMENT</span><span className="align-right">BID / ASK</span></div>
+            <div className="market-table-head"><span>INSTRUMENT</span><span className="align-right">LAST CLOSED M5</span></div>
             <div className="market-list">{marketSymbols.length ? marketSymbols.map(symbol => {
               const name = typeof symbol === 'string' ? symbol : symbol.canonical_name;
               return <div className="market-row" key={name}>
                 <div className="market-instrument"><div className="pair-icon">{name?.slice(0, 3) || '—'}</div><div><strong>{name || 'Unnamed symbol'}</strong><small>{typeof symbol === 'string' ? 'Research instrument' : symbol.broker_symbol || 'MT5 instrument'}</small></div></div>
-                <div className="market-price"><strong>— / —</strong><small>{savedRawBars ? (ingestionRuns[0]?.timestamp_status === 'verified' ? (ingestionRuns[0]?.price_basis_status === 'verified' ? 'Time and Bid basis verified · raw data' : 'Time verified · raw price basis pending') : 'Raw only · checks pending') : 'Bars unavailable'}</small></div>
+                <div className="market-price"><strong>{rawBarsBySymbol[name]?.length ? Number(rawBarsBySymbol[name].at(-1).close).toFixed(Math.min(8, Math.max(2, Number(symbol?.digits) || 5))) : '—'}</strong><small>{rawBarsBySymbol[name]?.length ? `${rawBarsBySymbol[name].at(-1).price_basis.toUpperCase()} basis · ${new Date(rawBarsBySymbol[name].at(-1).time).toLocaleString()}` : rawBarsStatus === 'error' ? 'Could not load saved candle' : 'No saved M5 candle for this symbol'}</small></div>
               </div>;
             }) : <div className="market-empty"><strong>No market symbols available</strong><span>{apiStatus === 'offline' ? 'FastAPI is not reachable.' : !apiHealth?.db_reachable ? 'The database is not connected.' : symbolsStatus === 'empty' ? 'The database is connected, but no symbols have been added yet.' : symbolsStatus === 'not_connected' ? 'The API has no database session.' : symbolsStatus === 'unavailable' ? 'The database is connected, but symbol data could not be loaded.' : 'Checking symbol data…'}</span></div>}</div>
             <div className="panel-footnote"><span className={`status-dot ${apiStatus === 'online' && apiHealth?.db_reachable ? 'green' : 'amber'}`} /> {apiStatus === 'offline' ? 'Research API unavailable' : apiHealth?.db_reachable ? 'Research data service connected' : 'No database-backed market data'}</div>
@@ -451,12 +519,12 @@ export default function App() {
 
         <section className="experiment-strip panel" id="experiments">
           <div className="experiment-strip-copy"><span className="experiment-icon">◉</span><div><h2>Experiment registry</h2><p>Every hypothesis should be logged before it is tested.</p></div></div>
-          <div className="experiment-strip-state"><strong>No experiments recorded</strong><small>Registry is not connected</small></div>
+      <div className="experiment-strip-state"><strong>{experimentsStatus === 'loaded' ? `${experiments.length} experiments recorded` : experimentsStatus === 'error' ? 'Experiment registry query failed' : 'Experiment registry not connected'}</strong><small>{experiments[0] ? `${experiments[0].status} · latest: ${experiments[0].name}` : experimentsStatus === 'loaded' ? 'The connected registry has no records yet.' : 'Registry state could not be read from the API.'}</small></div>
         </section>
 
         <footer className="page-footer"><span><BrandMark /></span><span>Research workspace</span><span>v0.1 · Preview</span></footer>
       </div>
-      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} baselineReport={baselineReport} />}
+      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} baselineReport={baselineReport} experiments={experiments} experimentsStatus={experimentsStatus} rawBarsBySymbol={rawBarsBySymbol} />}
     </main>
   </div>;
 }
