@@ -199,12 +199,12 @@ export default function App() {
     }
 
     if (showMessage) {
-      if (healthResult.status !== 'fulfilled') {
-        setRefreshMessage('Could not reach the backend. Check the API connection and try again.');
-      } else if (!healthResult.value?.db_reachable) {
-        setRefreshMessage('Backend is reachable, but the database is not connected. No database data could be refreshed.');
-      } else if (symbolsResult.status !== 'fulfilled') {
-        setRefreshMessage('Database is connected, but the symbol data request failed.');
+      if (
+        healthResult.status !== 'fulfilled'
+        || !healthResult.value?.db_reachable
+        || symbolsResult.status !== 'fulfilled'
+      ) {
+        setRefreshMessage('Sorry, something went wrong. Please try again.');
       } else {
         setRefreshMessage('Backend and database status refreshed. This does not import new MT5 market data.');
       }
