@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getHealth, getSymbols } from './api.js';
 
 const navItems = [
@@ -176,26 +176,45 @@ export default function App() {
   const [apiHealth, setApiHealth] = useState(null);
   const [apiStatus, setApiStatus] = useState('checking');
   const [marketSymbols, setMarketSymbols] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState('');
+
+  const refreshDashboardData = useCallback(async (showMessage = false) => {
+    setRefreshing(true);
+    if (showMessage) setRefreshMessage('');
+    const [healthResult, symbolsResult] = await Promise.allSettled([getHealth(), getSymbols()]);
+
+    if (healthResult.status === 'fulfilled') {
+      setApiHealth(healthResult.value);
+      setApiStatus('online');
+    } else {
+      setApiHealth(null);
+      setApiStatus('offline');
+    }
+
+    if (symbolsResult.status === 'fulfilled' && symbolsResult.value?.data_status === 'real') {
+      setMarketSymbols(symbolsResult.value.symbols || []);
+    } else {
+      setMarketSymbols([]);
+    }
+
+    if (showMessage) {
+      if (healthResult.status !== 'fulfilled') {
+        setRefreshMessage('Could not reach the backend. Check the API connection and try again.');
+      } else if (!healthResult.value?.db_reachable) {
+        setRefreshMessage('Backend is reachable, but the database is not connected. No database data could be refreshed.');
+      } else if (symbolsResult.status !== 'fulfilled') {
+        setRefreshMessage('Database is connected, but the symbol data request failed.');
+      } else {
+        setRefreshMessage('Backend and database status refreshed. This does not import new MT5 market data.');
+      }
+    }
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
-    let current = true;
-    Promise.allSettled([getHealth(), getSymbols()]).then(([healthResult, symbolsResult]) => {
-      if (!current) return;
-      if (healthResult.status === 'fulfilled') {
-        setApiHealth(healthResult.value);
-        setApiStatus('online');
-      } else {
-        setApiHealth(null);
-        setApiStatus('offline');
-      }
-      if (symbolsResult.status === 'fulfilled' && symbolsResult.value?.data_status === 'real') {
-        setMarketSymbols(symbolsResult.value.symbols || []);
-      } else {
-        setMarketSymbols([]);
-      }
-    });
-    return () => { current = false; };
-  }, []);
+    refreshDashboardData();
+  }, [refreshDashboardData]);
 
   const changeTheme = (nextTheme) => {
     setTheme(nextTheme);
@@ -272,7 +291,12 @@ export default function App() {
             <h1>Market overview</h1>
             <p className="subheading">A clear view of market data, tested ideas, and system health.</p>
           </div>
-          <button className="button button-secondary" type="button" disabled title="Available after MT5 data connection"><span>↻</span> Refresh data</button>
+          <div className="refresh-control">
+            <button className="button button-secondary" type="button" onClick={() => refreshDashboardData(true)} disabled={refreshing} title="Recheck backend, database, and saved symbols">
+              <span className={refreshing ? 'refresh-spinner' : ''}>↻</span> {refreshing ? 'Refreshing…' : 'Refresh data'}
+            </button>
+            {refreshMessage && <span className="refresh-message" role="status">{refreshMessage}</span>}
+          </div>
         </section>
 
         <AutomationControl />
