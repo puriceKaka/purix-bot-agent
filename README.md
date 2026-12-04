@@ -78,7 +78,7 @@ The dashboard/backend runs on Vercel, so it cannot read the MT5 terminal install
 
 1. Generate a random token in PowerShell: `py -c "import secrets; print(secrets.token_urlsafe(48))"`.
 2. In Vercel, open the **backend** project → **Settings → Environment Variables**. Add `MT5_INGEST_TOKEN` with that token for **Production** and redeploy the backend.
-3. Copy `collector/.env.example` to `collector/.env`. Set `PURIX_API_BASE_URL` to your deployed frontend's HTTPS domain followed by `/api` (the existing Vercel route forwards API requests to the backend). Put the same token in `MT5_INGEST_TOKEN`.
+3. Copy `collector/.env.example` to `collector/.env`. It is prefilled with the deployed backend URL. Put the same token in `MT5_INGEST_TOKEN`.
 4. Keep `collector/.env` private. Never place the token in frontend variables or commit it.
 
 ## Collect demo data from Windows
