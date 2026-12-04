@@ -68,7 +68,7 @@ function MetricCard({ label, value, detail, icon, tone = '' }) {
   </article>;
 }
 
-function EmptyChart() {
+function EmptyChart({ savedBars }) {
   return <div className="chart-empty">
     <svg className="chart-grid" viewBox="0 0 800 260" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0 35H800M0 95H800M0 155H800M0 215H800" />
@@ -76,17 +76,18 @@ function EmptyChart() {
     </svg>
     <div className="chart-empty-content">
       <span className="chart-empty-icon">⌁</span>
-      <strong>Price history will appear here</strong>
-      <span>Connect MT5 and collect validated bars to view a chart.</span>
+      <strong>{savedBars ? `${savedBars} recent raw bars received` : 'Price history will appear here'}</strong>
+      <span>{savedBars ? 'Timestamp interpretation is unverified; bars are not ready to plot.' : 'Connect MT5 and collect validated bars to view a chart.'}</span>
     </div>
-    <div className="chart-axis"><span>Waiting for market data</span><span>OHLC · M5</span></div>
+    <div className="chart-axis"><span>{savedBars ? 'Raw data · not chart-ready' : 'Waiting for market data'}</span><span>OHLC · M5</span></div>
   </div>;
 }
 
-function AutomationControl() {
+function AutomationControl({ ingestionRuns, ingestionStatus }) {
   const [message, setMessage] = useState('');
+  const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
 
-  const requestStart = () => setMessage('Start blocked: MT5 is not connected, and no strategy has passed validation. No order was sent.');
+  const requestStart = () => setMessage('Start blocked: the saved MT5 bars are unverified, no strategy has passed validation, and no execution service is connected. No order was sent.');
   const requestStop = () => setMessage('No automation is running, so there are no new orders to stop.');
 
   return <section className="automation-panel panel" aria-labelledby="automation-title">
@@ -94,7 +95,7 @@ function AutomationControl() {
       <div>
         <div className="automation-kicker">AUTOMATION CONTROL</div>
         <h2 id="automation-title">Trading engine</h2>
-        <p>When configured, the backend will scan completed candles and show its decision and reasons here.</p>
+        <p>This research console does not scan or place orders. MT5 data is collected for validation first.</p>
       </div>
       <span className="automation-status"><i /> NOT READY</span>
     </div>
@@ -106,7 +107,7 @@ function AutomationControl() {
     <div className="automation-grid">
       <div className="automation-readiness">
         <strong>Start requirements</strong>
-        <div><i className="readiness-pending" /><span>MT5 market data</span><b>Not connected</b></div>
+        <div><i className="readiness-pending" /><span>MT5 raw history</span><b>{ingestionStatus === 'checking' ? 'Checking' : savedBars ? `${savedBars} recent bars · unverified` : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
         <div><i className="readiness-pending" /><span>Validated strategy</span><b>Not available</b></div>
         <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Not configured</b></div>
       </div>
@@ -117,19 +118,53 @@ function AutomationControl() {
       </div>
     </div>
     {message && <p className="automation-message" role="status">{message}</p>}
-    <small className="automation-note">The dashboard control is not connected to an execution service yet. Clicking Start cannot place a trade.</small>
+    <small className="automation-note">Research mode only. Clicking Start cannot run analysis or place a trade.</small>
   </section>;
 }
 
-function SectionPage({ page }) {
+function SectionPage({ page, ingestionRuns, ingestionStatus }) {
   const detail = pageDetails[page];
   if (!detail) return null;
+  const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
+  const latestRun = ingestionRuns[0];
+  let cards = detail.cards;
+  if (page === '#research') {
+    cards = [
+      detail.cards[0],
+      [
+        'Market context',
+        savedBars ? 'Raw data received · unverified' : ingestionStatus === 'checking' ? 'Checking' : 'Unavailable',
+        savedBars ? `${savedBars} new bars across recent uploads. Timestamp interpretation is unverified, so market analysis is not available yet.` : 'Collect closed MT5 bars to begin data checks.',
+      ],
+      detail.cards[2],
+    ];
+  } else if (page === '#backtests') {
+    cards = [
+      [
+        'Historical data',
+        savedBars ? `${savedBars} recent raw bars · not ready` : 'None available',
+        savedBars ? 'Timestamp and price conventions must be checked before bars can enter a backtest.' : 'No market bars have been ingested.',
+      ],
+      detail.cards[1],
+      detail.cards[2],
+    ];
+  } else if (page === '#data-quality') {
+    cards = [
+      [
+        'MT5 history',
+        savedBars ? `${savedBars} recent raw bars saved` : ingestionStatus === 'checking' ? 'Checking' : 'Not loaded',
+        latestRun ? `Latest upload: ${latestRun.symbol_name} ${latestRun.timeframe}. Data is stored raw.` : 'No bars have been ingested.',
+      ],
+      detail.cards[1],
+      detail.cards[2],
+    ];
+  }
   return <div className="page section-page" id={page.slice(1)}>
     <section className="welcome-row">
       <div><div className="eyebrow"><span className="eyebrow-mark" /> {detail.eyebrow}</div><h1>{detail.title}</h1><p className="subheading">{detail.description}</p></div>
     </section>
     <section className="panel simple-summary">
-      {detail.cards.map(([label, value, note]) => <div className="simple-summary-row" key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}
+      {cards.map(([label, value, note]) => <div className="simple-summary-row" key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}
     </section>
   </div>;
 }
@@ -181,6 +216,7 @@ export default function App() {
   const [symbolsStatus, setSymbolsStatus] = useState('checking');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState('');
+  const savedRawBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
   const databaseStatus = apiStatus === 'checking'
     ? 'checking'
     : apiStatus === 'offline'
@@ -322,7 +358,7 @@ export default function App() {
           </div>
         </section>
 
-        <AutomationControl />
+        <AutomationControl ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} />
 
         <section className="decision-banner" aria-label="Current research decision">
           <div className="decision-symbol">—</div>
@@ -343,8 +379,8 @@ export default function App() {
               <div><div className="panel-title-row"><h2>Market analysis</h2></div><p>Price action and research signals</p></div>
               <div className="chart-controls"><button className="symbol-select" type="button" disabled>EUR / USD <span>⌄</span></button><div className="time-select"><button className="selected" type="button">M5</button><button type="button">M15</button><button type="button">H1</button></div></div>
             </div>
-            <EmptyChart />
-            <div className="chart-footer"><span><i className="legend-dot blue" /> Price</span><span><i className="legend-dot cyan" /> Research markers</span><small>Chart data unavailable until connected</small></div>
+            <EmptyChart savedBars={savedRawBars} />
+            <div className="chart-footer"><span><i className="legend-dot blue" /> Price</span><span><i className="legend-dot cyan" /> Research markers</span><small>{savedRawBars ? 'Chart unavailable until timestamps are verified' : 'Chart data unavailable until connected'}</small></div>
           </article>
 
           <article className="panel watch-panel">
@@ -353,8 +389,8 @@ export default function App() {
             <div className="market-list">{marketSymbols.length ? marketSymbols.map(symbol => {
               const name = typeof symbol === 'string' ? symbol : symbol.canonical_name;
               return <div className="market-row" key={name}>
-                <div className="market-instrument"><div className="pair-icon">{name?.slice(0, 3) || '—'}</div><div><strong>{name || 'Unnamed symbol'}</strong><small>Instrument from research API</small></div></div>
-                <div className="market-price"><strong>— / —</strong><small>Bars unavailable</small></div>
+                <div className="market-instrument"><div className="pair-icon">{name?.slice(0, 3) || '—'}</div><div><strong>{name || 'Unnamed symbol'}</strong><small>{typeof symbol === 'string' ? 'Research instrument' : symbol.broker_symbol || 'MT5 instrument'}</small></div></div>
+                <div className="market-price"><strong>— / —</strong><small>{savedRawBars ? 'Raw only · not verified' : 'Bars unavailable'}</small></div>
               </div>;
             }) : <div className="market-empty"><strong>No market symbols available</strong><span>{apiStatus === 'offline' ? 'FastAPI is not reachable.' : !apiHealth?.db_reachable ? 'The database is not connected.' : symbolsStatus === 'empty' ? 'The database is connected, but no symbols have been added yet.' : symbolsStatus === 'not_connected' ? 'The API has no database session.' : symbolsStatus === 'unavailable' ? 'The database is connected, but symbol data could not be loaded.' : 'Checking symbol data…'}</span></div>}</div>
             <div className="panel-footnote"><span className={`status-dot ${apiStatus === 'online' && apiHealth?.db_reachable ? 'green' : 'amber'}`} /> {apiStatus === 'offline' ? 'Research API unavailable' : apiHealth?.db_reachable ? 'Research data service connected' : 'No database-backed market data'}</div>
@@ -372,10 +408,10 @@ export default function App() {
               <div><span><i className="health-icon">◌</i> FastAPI service</span><b className={apiStatus === 'online' ? 'state-connected' : 'state-off'}>{apiStatus === 'checking' ? 'Checking' : apiStatus === 'online' ? 'Online' : 'Unavailable'}</b></div>
               <div><span><i className="health-icon">◉</i> Database</span><b className={databaseStatus === 'connected' ? 'state-connected' : databaseStatus === 'unavailable' ? 'state-off' : 'state-pending'}>{databaseStatus === 'checking' ? 'Checking' : databaseStatus === 'connected' ? 'Connected' : databaseStatus === 'not_configured' ? 'Not configured on this deployment' : databaseStatus === 'unavailable' ? 'Connection failed' : 'Status unknown'}</b></div>
               <div><span><i className="health-icon">◌</i> MT5 demo data</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionStatus === 'checking' ? 'Checking' : ingestionRuns.length ? 'Received' : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
-              <div><span><i className="health-icon">▤</i> Raw market history</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionRuns.length ? `${ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0)} saved` : 'Not loaded'}</b></div>
+              <div><span><i className="health-icon">▤</i> Raw market history</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionRuns.length ? `${savedRawBars} recent bars saved` : 'Not loaded'}</b></div>
               <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">Not run</b></div>
             </div>
-            {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · raw timestamps unverified · not ready for charts or backtests</div>}
+            {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> Latest {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · raw timestamps unverified · not ready for charts or backtests</div>}
           </article>
         </section>
 
@@ -398,7 +434,7 @@ export default function App() {
 
         <footer className="page-footer"><span><BrandMark /></span><span>Research workspace</span><span>v0.1 · Preview</span></footer>
       </div>
-      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} />}
+      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} />}
     </main>
   </div>;
 }
