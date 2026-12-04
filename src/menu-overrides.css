@@ -1,0 +1,28 @@
+@media (min-width: 801px) {
+  .app-shell.sidebar-collapsed .nav-item.active {
+    width: auto;
+    margin-right: 0;
+    background: transparent;
+    border-color: transparent;
+    color: #fff;
+  }
+
+  .app-shell.sidebar-collapsed .nav-item.active::before {
+    left: -5px;
+    top: 50%;
+    bottom: auto;
+    width: 4px;
+    height: 30px;
+    border-radius: 4px;
+    background: #fff;
+    transform: translateY(-50%);
+  }
+
+  .app-shell.sidebar-collapsed .sidebar:hover .nav-item.active,
+  .app-shell.sidebar-collapsed .sidebar:focus-within .nav-item.active {
+    width: auto;
+    margin-right: 0;
+    border-radius: 8px;
+  }
+}
+

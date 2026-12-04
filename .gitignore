@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+**/.venv/
+node_modules/
+dist/
+build/
+coverage/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.db
+*.log
+npm-debug.log*

@@ -1,0 +1,23 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check backend
+        language: system
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format check
+        entry: ruff format --check backend
+        language: system
+        pass_filenames: false
+      - id: python-tests
+        name: pytest
+        entry: python -m pytest
+        language: system
+        pass_filenames: false
+      - id: python-types
+        name: mypy
+        entry: mypy backend/src/api
+        language: system
+        pass_filenames: false

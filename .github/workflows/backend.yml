@@ -1,0 +1,43 @@
+name: Backend checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: purix
+          POSTGRES_USER: purix
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U purix -d purix"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://purix:ci-only-password@127.0.0.1:5432/purix
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r backend/requirements-dev.txt
+      - name: Apply database migration
+        run: python -m alembic -c backend/alembic.ini upgrade head
+      - name: Lint
+        run: ruff check backend
+      - name: Format check
+        run: ruff format --check backend
+      - name: Type check
+        run: mypy backend/src/api
+      - name: Unit tests
+        run: python -m pytest
