@@ -29,6 +29,19 @@ def test_health_works_with_vercel_api_prefix(monkeypatch) -> None:
     assert response.json()["data_status"] == "not_connected"
 
 
+def test_backend_root_and_favicon_requests_do_not_404() -> None:
+    root_response = client.get("/")
+    api_root_response = client.get("/api")
+    favicon_ico_response = client.get("/favicon.ico")
+    favicon_png_response = client.get("/favicon.png")
+
+    assert root_response.status_code == 200
+    assert root_response.json()["service"] == "PURIX Research API"
+    assert api_root_response.status_code == 200
+    assert favicon_ico_response.status_code == 204
+    assert favicon_png_response.status_code == 204
+
+
 def test_symbols_are_empty_when_database_is_not_configured(monkeypatch) -> None:
     monkeypatch.setattr(db, "SessionFactory", None)
 

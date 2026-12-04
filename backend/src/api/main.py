@@ -48,6 +48,24 @@ async def strip_api_prefix(
     return await call_next(request)
 
 
+@app.get("/", include_in_schema=False)
+def api_root() -> dict[str, str]:
+    """Give direct backend-host visits a useful response instead of a 404."""
+    return {
+        "service": "PURIX Research API",
+        "status": "ok",
+        "health": "/health",
+        "documentation": "/docs",
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/favicon.png", include_in_schema=False)
+def favicon() -> Response:
+    """A favicon is not needed on the API host; avoid browser-generated 404s."""
+    return Response(status_code=204)
+
+
 def optional_session() -> Generator[Session | None, None, None]:
     if db.SessionFactory is None:
         yield None
