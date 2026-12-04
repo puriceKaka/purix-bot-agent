@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+collector/.env
 .venv/
 **/.venv/
 node_modules/

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getHealth, getSymbols } from './api.js';
+import { getHealth, getIngestionRuns, getSymbols } from './api.js';
 
 const navItems = [
   ['Overview', '◫', '#overview'],
@@ -174,6 +174,8 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [apiHealth, setApiHealth] = useState(null);
+  const [ingestionRuns, setIngestionRuns] = useState([]);
+  const [ingestionStatus, setIngestionStatus] = useState('checking');
   const [apiStatus, setApiStatus] = useState('checking');
   const [marketSymbols, setMarketSymbols] = useState([]);
   const [symbolsStatus, setSymbolsStatus] = useState('checking');
@@ -194,7 +196,7 @@ export default function App() {
   const refreshDashboardData = useCallback(async (showMessage = false) => {
     setRefreshing(true);
     if (showMessage) setRefreshMessage('');
-    const [healthResult, symbolsResult] = await Promise.allSettled([getHealth(), getSymbols()]);
+    const [healthResult, symbolsResult, ingestionResult] = await Promise.allSettled([getHealth(), getSymbols(), getIngestionRuns()]);
 
     if (healthResult.status === 'fulfilled') {
       setApiHealth(healthResult.value);
@@ -211,6 +213,14 @@ export default function App() {
     } else {
       setMarketSymbols([]);
       setSymbolsStatus(symbolsResult.status === 'fulfilled' ? symbolsResult.value?.data_status || 'unavailable' : 'unavailable');
+    }
+
+    if (ingestionResult.status === 'fulfilled' && ingestionResult.value?.data_status === 'real') {
+      setIngestionRuns(ingestionResult.value.runs || []);
+      setIngestionStatus('available');
+    } else {
+      setIngestionRuns([]);
+      setIngestionStatus(ingestionResult.status === 'rejected' ? 'unavailable' : ingestionResult.value?.data_status || 'unavailable');
     }
 
     if (showMessage) {
@@ -361,10 +371,11 @@ export default function App() {
             <div className="health-list">
               <div><span><i className="health-icon">◌</i> FastAPI service</span><b className={apiStatus === 'online' ? 'state-connected' : 'state-off'}>{apiStatus === 'checking' ? 'Checking' : apiStatus === 'online' ? 'Online' : 'Unavailable'}</b></div>
               <div><span><i className="health-icon">◉</i> Database</span><b className={databaseStatus === 'connected' ? 'state-connected' : databaseStatus === 'unavailable' ? 'state-off' : 'state-pending'}>{databaseStatus === 'checking' ? 'Checking' : databaseStatus === 'connected' ? 'Connected' : databaseStatus === 'not_configured' ? 'Not configured on this deployment' : databaseStatus === 'unavailable' ? 'Connection failed' : 'Status unknown'}</b></div>
-              <div><span><i className="health-icon">◌</i> MT5 terminal</span><b className="state-pending">Not configured</b></div>
-              <div><span><i className="health-icon">▤</i> Market history</span><b className="state-pending">Not loaded</b></div>
+              <div><span><i className="health-icon">◌</i> MT5 demo data</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionStatus === 'checking' ? 'Checking' : ingestionRuns.length ? 'Received' : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
+              <div><span><i className="health-icon">▤</i> Raw market history</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionRuns.length ? `${ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0)} saved` : 'Not loaded'}</b></div>
               <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">Not run</b></div>
             </div>
+            {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · raw timestamps unverified · not ready for charts or backtests</div>}
           </article>
         </section>
 

@@ -70,3 +70,23 @@ mypy backend/src/api
 The experiment registry requires a hypothesis identifier, source commit, data snapshot ID, config hash, preregistration hash when available, and fixed seed. Results are stored by split and cost scenario. A stored experiment record is an audit trail; it does not mean the hypothesis passed validation.
 
 MT5 is intended to run only in the Windows ingestion/execution environment. Broker-specific symbol names, specifications, timestamp behavior, and spread interpretation remain unverified until a human runs the agreed MT5 discovery step and supplies its report. Do not enable automation or use live funds based on this scaffold. Any future execution service must be separately implemented with explicit authorization, demo validation, tested risk limits, and a kill switch.
+# Read-only MT5 demo history collector
+
+The dashboard/backend runs on Vercel, so it cannot read the MT5 terminal installed on your Windows computer. `collector/mt5_readonly.py` is the local bridge: it reads closed candles and symbol specifications from an already-open MT5 **demo** terminal and sends them to the protected `/api/ingest/mt5` endpoint. It has no order-placement code and does not send your MT5 password, account number, or balance.
+
+## Configure the upload token
+
+1. Generate a random token in PowerShell: `py -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. In Vercel, open the **backend** project → **Settings → Environment Variables**. Add `MT5_INGEST_TOKEN` with that token for **Production** and redeploy the backend.
+3. Copy `collector/.env.example` to `collector/.env`. Set `PURIX_API_BASE_URL` to your deployed frontend's HTTPS domain followed by `/api` (the existing Vercel route forwards API requests to the backend). Put the same token in `MT5_INGEST_TOKEN`.
+4. Keep `collector/.env` private. Never place the token in frontend variables or commit it.
+
+## Collect demo data from Windows
+
+1. Install the official MT5 desktop terminal and log into the demo account. Keep the terminal open. This collector refuses accounts MT5 does not identify as demo.
+2. From the repository folder, install the local collector package: `py -m pip install -r collector/requirements.txt`.
+3. Start with a small history pull, for example: `py collector/mt5_readonly.py --symbols EURUSD --timeframes M5 --bars 500`.
+4. Add another pair/timeframe explicitly when ready, for example: `py collector/mt5_readonly.py --symbols EURUSD,GBPUSD --timeframes M5,H1 --bars 1000`.
+5. Open the dashboard and refresh. It will show successful ingestion records and saved symbol metadata.
+
+The uploaded bars remain in the append-only raw-data table with timestamp interpretation and price basis marked **unverified**. They are not promoted to clean/chart/backtest data until the broker timestamp convention and price basis have been checked. That is intentional: MT5 history timestamps are preserved as source epochs and are not silently labeled UTC. This ingestion step collects research data only; it does not analyze entries or place trades.

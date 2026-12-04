@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import hmac
+import os
 from collections.abc import Awaitable, Callable, Generator
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api import config, db
-from api.models import CleanBar, Experiment, ExperimentEvent, ExperimentResult, Symbol
+from api.models import CleanBar, Experiment, ExperimentEvent, ExperimentResult, IngestionRun, RawBar, Symbol
 from api.schemas import (
     BarsResponse,
     ExperimentCreate,
@@ -23,6 +26,8 @@ from api.schemas import (
     ExperimentResultsResponse,
     ExperimentStatusUpdate,
     HealthResponse,
+    MT5IngestRequest,
+    MT5IngestResponse,
     ResultCreate,
     ResultOut,
     SymbolsResponse,
@@ -30,7 +35,10 @@ from api.schemas import (
 
 app = FastAPI(
     title="PURIX Research API",
-    description="Research data and experiment registry. MT5 ingestion and order execution are not enabled.",
+    description=(
+        "Read-only research data, MT5 demo-terminal ingestion, and experiment registry. "
+        "No order execution exists."
+    ),
     version="0.2.0",
 )
 
@@ -39,7 +47,7 @@ app.add_middleware(
     allow_origins=config.allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Accept", "Content-Type"],
+    allow_headers=["Accept", "Authorization", "Content-Type"],
 )
 
 
@@ -304,10 +312,125 @@ def add_experiment_result(
     return result
 
 
+@app.post("/ingest/mt5", response_model=MT5IngestResponse, status_code=201)
+def ingest_mt5(
+    payload: MT5IngestRequest,
+    authorization: str | None = Header(default=None),
+    session: Session | None = Depends(optional_session),
+) -> MT5IngestResponse:
+    """Accept bounded MT5 history uploads from the separately authenticated local collector."""
+    expected_token = os.getenv("MT5_INGEST_TOKEN", "")
+    provided_token = authorization.removeprefix("Bearer ") if authorization else ""
+    if not expected_token or not hmac.compare_digest(provided_token, expected_token):
+        raise HTTPException(status_code=401, detail="MT5 ingestion is not authorized")
+    active_session = require_session(session)
+
+    symbol_data = payload.symbol.model_dump()
+    canonical_name = symbol_data.pop("canonical_name")
+    symbol_row = active_session.scalar(select(Symbol).where(Symbol.canonical_name == canonical_name))
+    if symbol_row is None:
+        symbol_row = Symbol(
+            canonical_name=canonical_name,
+            specification_status="UNVERIFIED",
+            specification_observed_at=datetime.now(UTC),
+            **symbol_data,
+        )
+        active_session.add(symbol_row)
+        active_session.flush()
+    else:
+        for field, value in symbol_data.items():
+            if value is not None:
+                setattr(symbol_row, field, value)
+        symbol_row.specification_status = "UNVERIFIED"
+        symbol_row.specification_observed_at = datetime.now(UTC)
+
+    run_id = uuid4()
+    run = IngestionRun(
+        id=run_id,
+        source_name="MT5",
+        broker=payload.symbol.broker,
+        server=payload.symbol.server,
+        symbol_name=canonical_name,
+        timeframe=payload.timeframe,
+        rows_received=len(payload.bars),
+        status="RUNNING",
+        source_metadata={
+            **payload.source_metadata,
+            "timestamps": "unverified MT5 source epoch",
+            "price_basis": "UNVERIFIED",
+        },
+    )
+    active_session.add(run)
+    active_session.flush()
+
+    values = [
+        {
+            **bar.model_dump(),
+            "symbol_id": symbol_row.id,
+            "timeframe": payload.timeframe,
+            "source_timezone": None,
+            "normalized_time_utc": None,
+            "time_status": "UNVERIFIED",
+            "price_basis": "UNVERIFIED",
+            "source_name": "MT5",
+            "snapshot_id": str(run_id),
+            "ingestion_run_id": run_id,
+        }
+        for bar in payload.bars
+    ]
+    try:
+        statement = pg_insert(RawBar).values(values).on_conflict_do_nothing(constraint="uq_raw_bars_source_bar")
+        inserted = active_session.execute(statement).rowcount or 0
+        run.rows_inserted = inserted
+        run.rows_duplicate = len(values) - inserted
+        run.status = "SUCCEEDED"
+        run.finished_at = datetime.now(UTC)
+        active_session.commit()
+    except SQLAlchemyError as exc:
+        active_session.rollback()
+        raise HTTPException(status_code=503, detail="MT5 history could not be saved") from exc
+
+    return MT5IngestResponse(
+        ingestion_run_id=run_id,
+        symbol=canonical_name,
+        timeframe=payload.timeframe,
+        rows_received=len(values),
+        rows_inserted=inserted,
+        rows_duplicate=len(values) - inserted,
+        status="SUCCEEDED",
+    )
+
+
 @app.get("/ingestion-runs")
-def ingestion_runs() -> dict[str, object]:
-    """Ingestion records are added with the MT5 ingestion milestone."""
-    return {"data_status": "not_connected", "runs": []}
+def ingestion_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    session: Session | None = Depends(optional_session),
+) -> dict[str, object]:
+    if session is None:
+        return {"data_status": "not_connected", "runs": []}
+    try:
+        rows = session.scalars(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(limit)).all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Ingestion status could not be loaded") from exc
+    return {
+        "data_status": "real",
+        "runs": [
+            {
+                "id": row.id,
+                "source_name": row.source_name,
+                "symbol_name": row.symbol_name,
+                "timeframe": row.timeframe,
+                "rows_received": row.rows_received,
+                "rows_inserted": row.rows_inserted,
+                "rows_duplicate": row.rows_duplicate,
+                "status": row.status,
+                "started_at": row.started_at,
+                "finished_at": row.finished_at,
+                "timestamp_status": "unverified",
+            }
+            for row in rows
+        ],
+    }
 
 
 @app.get("/integrity/latest", status_code=204)

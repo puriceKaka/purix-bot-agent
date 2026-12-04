@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class HealthResponse(BaseModel):
@@ -59,6 +59,58 @@ class BarOut(BaseModel):
 class BarsResponse(BaseModel):
     data_status: Literal["real", "unavailable", "not_connected"]
     bars: list[BarOut | dict[str, Any]] = Field(default_factory=list)
+
+
+class MT5SymbolIn(BaseModel):
+    canonical_name: str = Field(min_length=1, max_length=32)
+    broker_symbol: str = Field(min_length=1, max_length=64)
+    broker: str | None = Field(default=None, max_length=128)
+    server: str | None = Field(default=None, max_length=128)
+    base_currency: str | None = Field(default=None, max_length=12)
+    quote_currency: str | None = Field(default=None, max_length=12)
+    digits: int | None = Field(default=None, ge=0)
+    point: float | None = Field(default=None, gt=0)
+    contract_size: float | None = Field(default=None, gt=0)
+    tick_size: float | None = Field(default=None, gt=0)
+    tick_value: float | None = Field(default=None, ge=0)
+    volume_min: float | None = Field(default=None, gt=0)
+    volume_step: float | None = Field(default=None, gt=0)
+    volume_max: float | None = Field(default=None, gt=0)
+    spread_floating: bool | None = None
+
+
+class MT5BarIn(BaseModel):
+    source_timestamp: int = Field(ge=0)
+    open: float = Field(gt=0)
+    high: float = Field(gt=0)
+    low: float = Field(gt=0)
+    close: float = Field(gt=0)
+    tick_volume: int | None = Field(default=None, ge=0)
+    spread_points: int | None = Field(default=None, ge=0)
+    real_volume: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_ohlc(self) -> MT5BarIn:
+        if self.high < max(self.open, self.close, self.low) or self.low > min(self.open, self.close, self.high):
+            raise ValueError("OHLC values do not form a valid candle")
+        return self
+
+
+class MT5IngestRequest(BaseModel):
+    symbol: MT5SymbolIn
+    timeframe: Literal["M1", "M5", "H1"]
+    bars: list[MT5BarIn] = Field(min_length=1, max_length=1000)
+    source_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class MT5IngestResponse(BaseModel):
+    ingestion_run_id: UUID
+    symbol: str
+    timeframe: str
+    rows_received: int
+    rows_inserted: int
+    rows_duplicate: int
+    status: Literal["SUCCEEDED", "PARTIAL"]
 
 
 class ExperimentCreate(BaseModel):
