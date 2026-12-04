@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api import config, db
+from api.candle_baseline import evaluate_candle_baseline
 from api.models import CleanBar, Experiment, ExperimentEvent, ExperimentResult, IngestionRun, RawBar, Symbol
 from api.schemas import (
     BarsResponse,
@@ -397,11 +398,71 @@ def ingest_mt5(
             .on_conflict_do_nothing(constraint="uq_raw_bars_source_bar")
             .returning(RawBar.source_timestamp)
         )
-        inserted = len(active_session.execute(statement).scalars().all())
+        inserted_timestamps = active_session.execute(statement).scalars().all()
+        inserted = len(inserted_timestamps)
         run.rows_inserted = inserted
         run.rows_duplicate = len(values) - inserted
         run.status = "SUCCEEDED"
         run.finished_at = datetime.now(UTC)
+        clean_count = 0
+        if price_basis == "BID":
+            uploaded_by_timestamp = {bar.source_timestamp: bar for bar in payload.bars}
+            matching_raw_rows = active_session.scalars(
+                select(RawBar).where(
+                    RawBar.symbol_id == symbol_row.id,
+                    RawBar.timeframe == payload.timeframe,
+                    RawBar.source_name == "MT5",
+                    RawBar.source_timestamp.in_(uploaded_by_timestamp),
+                )
+            ).all()
+            raw_ids = [raw.id for raw in matching_raw_rows]
+            existing_clean_ids = set(
+                active_session.scalars(
+                    select(CleanBar.source_raw_bar_id).where(CleanBar.source_raw_bar_id.in_(raw_ids))
+                ).all()
+            ) if raw_ids else set()
+            clean_rows: list[CleanBar] = []
+            for raw in matching_raw_rows:
+                uploaded = uploaded_by_timestamp[raw.source_timestamp]
+                # Re-promote immutable legacy bars only when this fresh MT5
+                # pull confirms the exact OHLC values and the current chart
+                # mode explicitly reports Bid prices.
+                same_ohlc = all(
+                    float(saved) == float(received)
+                    for saved, received in (
+                        (raw.open, uploaded.open),
+                        (raw.high, uploaded.high),
+                        (raw.low, uploaded.low),
+                        (raw.close, uploaded.close),
+                    )
+                )
+                if not same_ohlc or raw.id in existing_clean_ids:
+                    continue
+                clean_rows.append(
+                    CleanBar(
+                        source_raw_bar_id=raw.id,
+                        symbol_id=raw.symbol_id,
+                        timeframe=raw.timeframe,
+                        bar_time_utc=datetime.fromtimestamp(raw.source_timestamp, UTC),
+                        open=uploaded.open,
+                        high=uploaded.high,
+                        low=uploaded.low,
+                        close=uploaded.close,
+                        tick_volume=uploaded.tick_volume,
+                        spread_points=uploaded.spread_points,
+                        cleaning_version="mt5_ohlc_v1",
+                        time_normalization_version="mt5_utc_v1",
+                        quality_flags=[
+                            "OHLC_VALID",
+                            "TIME_UTC_VERIFIED",
+                            "PRICE_BID_VERIFIED",
+                            f"RECONFIRMED_BY_INGESTION:{run_id}",
+                        ],
+                    )
+                )
+            active_session.add_all(clean_rows)
+            clean_count = len(clean_rows)
+        run.source_metadata = {**run.source_metadata, "clean_bars_created": clean_count}
         active_session.commit()
     except SQLAlchemyError as exc:
         active_session.rollback()
@@ -431,6 +492,60 @@ def ingest_mt5(
         rows_duplicate=len(values) - inserted,
         status="SUCCEEDED",
     )
+
+
+@app.get("/research/candle-baseline")
+def research_candle_baseline(
+    symbol: str = Query(default="EURUSD", min_length=1, max_length=32),
+    timeframe: Literal["M1", "M5", "H1"] = "M5",
+    limit: int = Query(default=5000, ge=150, le=20000),
+    session: Session | None = Depends(optional_session),
+) -> dict[str, object]:
+    """Compute a candle rule's chronological holdout report from clean Bid bars."""
+    if session is None:
+        return {"status": "not_connected", "message": "The research database is not connected."}
+    symbol_row = session.scalar(select(Symbol).where(Symbol.canonical_name == symbol))
+    if symbol_row is None:
+        return {"status": "no_symbol", "symbol": symbol, "message": "No matching MT5 symbol is saved."}
+    if symbol_row.point is None or float(symbol_row.point) <= 0:
+        return {
+            "status": "blocked_missing_point",
+            "symbol": symbol,
+            "message": "Symbol point size is missing; spread costs cannot be calculated.",
+        }
+
+    try:
+        rows = session.scalars(
+            select(CleanBar)
+            .where(
+                CleanBar.symbol_id == symbol_row.id,
+                CleanBar.timeframe == timeframe,
+                CleanBar.cleaning_version == "mt5_ohlc_v1",
+                CleanBar.time_normalization_version == "mt5_utc_v1",
+            )
+            .order_by(CleanBar.bar_time_utc.desc())
+            .limit(limit)
+        ).all()
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Clean research bars could not be loaded") from exc
+    bars_data = [
+        {
+            "time": row.bar_time_utc,
+            "open": float(row.open),
+            "high": float(row.high),
+            "low": float(row.low),
+            "close": float(row.close),
+            "spread_points": row.spread_points,
+        }
+        for row in reversed(rows)
+    ]
+    result = evaluate_candle_baseline(
+        bars_data,
+        point=float(symbol_row.point),
+        symbol=symbol,
+        timeframe=timeframe,
+    )
+    return result
 
 
 @app.get("/ingestion-runs")

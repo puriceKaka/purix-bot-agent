@@ -14,4 +14,5 @@ export const getBars = (params) => {
   return get(`/bars?${query.toString()}`);
 };
 export const getIngestionRuns = () => get('/ingestion-runs');
+export const getCandleBaseline = () => get('/research/candle-baseline?symbol=EURUSD&timeframe=M5');
 export const getLatestIntegrity = () => get('/integrity/latest');

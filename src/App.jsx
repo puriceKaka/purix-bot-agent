@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getHealth, getIngestionRuns, getSymbols } from './api.js';
+import { getCandleBaseline, getHealth, getIngestionRuns, getSymbols } from './api.js';
 
 const navItems = [
   ['Overview', '◫', '#overview'],
@@ -23,7 +23,7 @@ const pageDetails = {
     cards: [
       ['Backtest runs', 'None recorded', 'The simulator and historical dataset are not connected.'],
       ['Cost scenarios', 'Not calculated', 'Reports will include 1×, 1.5×, 2× and 3× stated costs.'],
-      ['Validation state', 'Not evaluated', 'No strategy result is available to assess.']
+      ['Validation state', 'Not run', 'No clean dataset, backtest engine, or validation report exists yet.']
     ]
   },
   '#experiments': {
@@ -83,7 +83,7 @@ function EmptyChart({ savedBars, latestRun }) {
   </div>;
 }
 
-function AutomationControl({ ingestionRuns, ingestionStatus }) {
+function AutomationControl({ ingestionRuns, ingestionStatus, baselineReport }) {
   const [message, setMessage] = useState('');
   const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
   const latest = ingestionRuns[0];
@@ -114,8 +114,8 @@ function AutomationControl({ ingestionRuns, ingestionStatus }) {
       <div className="automation-readiness">
         <strong>Start requirements</strong>
         <div><i className="readiness-pending" /><span>MT5 raw history</span><b>{ingestionStatus === 'checking' ? 'Checking' : savedBars ? `${savedBars} recent bars · ${dataReadiness}` : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
-        <div><i className="readiness-pending" /><span>Validated strategy</span><b>Not available</b></div>
-        <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Not configured</b></div>
+        <div><i className="readiness-pending" /><span>Candle strategy</span><b>{baselineReport?.status === 'research_only' ? 'Research result · not approved' : baselineReport?.status === 'insufficient_data' ? `Needs ${baselineReport.minimum_bars} clean bars` : 'Not evaluated'}</b><small>{baselineReport?.message || 'No cleaned M5 data is available yet for the candle baseline.'}</small></div>
+        <div><i className="readiness-pending" /><span>Risk and execution safeguards</span><b>Missing</b><small>No risk policy is configured, and no order execution service exists.</small></div>
       </div>
       <div className="automation-trade">
         <strong>Latest decision</strong>
@@ -128,7 +128,7 @@ function AutomationControl({ ingestionRuns, ingestionStatus }) {
   </section>;
 }
 
-function SectionPage({ page, ingestionRuns, ingestionStatus }) {
+function SectionPage({ page, ingestionRuns, ingestionStatus, baselineReport }) {
   const detail = pageDetails[page];
   if (!detail) return null;
   const savedBars = ingestionRuns.reduce((total, run) => total + (run.rows_inserted || 0), 0);
@@ -148,11 +148,19 @@ function SectionPage({ page, ingestionRuns, ingestionStatus }) {
     cards = [
       [
         'Historical data',
-        savedBars ? `${savedBars} recent raw bars · not ready` : 'None available',
-        savedBars ? 'Timestamp normalization is automatic for MT5 API data. Bars still need a supported price basis and a clean data snapshot before backtesting.' : 'No market bars have been ingested.',
+        baselineReport?.clean_bars ? `${baselineReport.clean_bars} clean M5 bars` : 'No clean M5 bars',
+        baselineReport?.clean_bars ? 'These bars passed OHLC checks, UTC normalization, and Bid chart-mode classification.' : 'New verified Bid candles are promoted during ingestion; the existing raw history is not rewritten.',
       ],
-      detail.cards[1],
-      detail.cards[2],
+      [
+        'Cost scenarios',
+        baselineReport?.status === 'research_only' ? '1× · 1.5× · 2× · 3× spread' : 'Waiting for enough clean bars',
+        'Spread-only estimates; commission, swaps, slippage, and execution delay are excluded.',
+      ],
+      [
+        'Evaluation state',
+        baselineReport?.status === 'research_only' ? 'Exploratory · not approved' : baselineReport?.status === 'insufficient_data' ? 'Insufficient data' : 'Not run',
+        baselineReport?.message || 'The baseline runs after at least 150 clean bars are available.',
+      ],
     ];
   } else if (page === '#data-quality') {
     cards = [
@@ -220,6 +228,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [apiHealth, setApiHealth] = useState(null);
   const [ingestionRuns, setIngestionRuns] = useState([]);
+  const [baselineReport, setBaselineReport] = useState(null);
   const [ingestionStatus, setIngestionStatus] = useState('checking');
   const [apiStatus, setApiStatus] = useState('checking');
   const [marketSymbols, setMarketSymbols] = useState([]);
@@ -242,7 +251,10 @@ export default function App() {
   const refreshDashboardData = useCallback(async (showMessage = false) => {
     setRefreshing(true);
     if (showMessage) setRefreshMessage('');
-    const [healthResult, symbolsResult, ingestionResult] = await Promise.allSettled([getHealth(), getSymbols(), getIngestionRuns()]);
+    const [healthResult, symbolsResult, ingestionResult, baselineResult] = await Promise.allSettled([
+      getHealth(), getSymbols(), getIngestionRuns(), getCandleBaseline(),
+    ]);
+    setBaselineReport(baselineResult.status === 'fulfilled' ? baselineResult.value : null);
 
     if (healthResult.status === 'fulfilled') {
       setApiHealth(healthResult.value);
@@ -368,7 +380,7 @@ export default function App() {
           </div>
         </section>
 
-        <AutomationControl ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} />
+        <AutomationControl ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} baselineReport={baselineReport} />
 
         <section className="decision-banner" aria-label="Current research decision">
           <div className="decision-symbol">—</div>
@@ -419,7 +431,7 @@ export default function App() {
               <div><span><i className="health-icon">◉</i> Database</span><b className={databaseStatus === 'connected' ? 'state-connected' : databaseStatus === 'unavailable' ? 'state-off' : 'state-pending'}>{databaseStatus === 'checking' ? 'Checking' : databaseStatus === 'connected' ? 'Connected' : databaseStatus === 'not_configured' ? 'Not configured on this deployment' : databaseStatus === 'unavailable' ? 'Connection failed' : 'Status unknown'}</b></div>
               <div><span><i className="health-icon">◌</i> MT5 demo data</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionStatus === 'checking' ? 'Checking' : ingestionRuns.length ? 'Received' : ingestionStatus === 'available' ? 'No upload received' : 'Unavailable'}</b></div>
               <div><span><i className="health-icon">▤</i> Raw market history</span><b className={ingestionRuns.length ? 'state-connected' : 'state-pending'}>{ingestionRuns.length ? `${savedRawBars} recent bars saved` : 'Not loaded'}</b></div>
-              <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">Not run</b></div>
+              <div><span><i className="health-icon">◉</i> Validation</span><b className="state-pending">{baselineReport?.status === 'research_only' ? 'Exploratory result · not approved' : baselineReport?.status === 'insufficient_data' ? 'Insufficient clean bars' : 'Not run'}</b></div>
             </div>
             {ingestionRuns.length > 0 && <div className="panel-footnote"><span className="status-dot amber" /> Latest {ingestionRuns.length} MT5 upload{ingestionRuns.length === 1 ? '' : 's'} · timestamps are normalized as UTC; chart use depends on verified price basis and clean bars</div>}
           </article>
@@ -427,8 +439,8 @@ export default function App() {
 
         <section className="lower-grid second-row">
           <article className="panel results-panel" id="backtests">
-            <div className="panel-heading"><div><h2>Latest validation</h2><p>Out-of-sample performance summary</p></div><a className="text-button" href="#experiments" onClick={() => handleNav('#experiments')}>Experiment registry <span>→</span></a></div>
-            <div className="empty-state results-empty"><div className="empty-state-icon">▤</div><div><strong>No validation results yet</strong><p>Backtest reports will appear after the research pipeline is configured and run.</p></div></div>
+            <div className="panel-heading"><div><h2>Latest candle baseline</h2><p>Chronological holdout · research only</p></div><a className="text-button" href="#experiments" onClick={() => handleNav('#experiments')}>Experiment registry <span>→</span></a></div>
+            {baselineReport?.status === 'research_only' ? <div className="baseline-report"><div className="baseline-report-head"><strong>Candle baseline · exploratory only</strong><span>{baselineReport.symbol} · {baselineReport.timeframe} · {baselineReport.holdout_bars} holdout bars</span></div><p>{baselineReport.rule}</p><div className="baseline-scenarios">{Object.entries(baselineReport.scenarios).map(([scenario, metrics]) => <div key={scenario}><strong>{scenario.replace('_spread', ' spread')}</strong><b>{metrics.compounded_return_pct}%</b><small>{metrics.trade_count} trades · DD {metrics.max_drawdown_pct}% · PF {metrics.profit_factor ?? 'n/a'}</small></div>)}</div><small className="baseline-caveat">{baselineReport.message} {baselineReport.cost_basis}</small></div> : <div className="empty-state results-empty"><div className="empty-state-icon">▤</div><div><strong>{baselineReport?.message || 'Waiting for clean M5 candles'}</strong><p>At least 150 clean bars are needed. The result is exploratory only and cannot approve trading.</p></div></div>}
           </article>
           <article className="panel currency-panel" id="settings">
             <div className="panel-heading"><div><h2>Currency display</h2><p>Conversion requires a recorded FX rate</p></div><span className="currency-icon">¤</span></div>
@@ -444,7 +456,7 @@ export default function App() {
 
         <footer className="page-footer"><span><BrandMark /></span><span>Research workspace</span><span>v0.1 · Preview</span></footer>
       </div>
-      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} />}
+      {active === '#settings' ? <SettingsPage theme={theme} onThemeChange={changeTheme} profileName={profileName} onNameChange={changeProfileName} profileImage={profileImage} onImageChange={changeProfileImage} /> : active !== '#overview' && <SectionPage page={active} ingestionRuns={ingestionRuns} ingestionStatus={ingestionStatus} baselineReport={baselineReport} />}
     </main>
   </div>;
 }
