@@ -84,9 +84,9 @@ The dashboard/backend runs on Vercel, so it cannot read the MT5 terminal install
 ## Collect demo data from Windows
 
 1. Install the official MT5 desktop terminal and log into the demo account. Keep the terminal open. This collector refuses accounts MT5 does not identify as demo.
-2. From the repository folder, install the local collector package: `py -m pip install -r collector/requirements.txt`.
-3. Start with a small history pull, for example: `py collector/mt5_readonly.py --symbols EURUSD --timeframes M5 --bars 500`.
-4. Add another pair/timeframe explicitly when ready, for example: `py collector/mt5_readonly.py --symbols EURUSD,GBPUSD --timeframes M5,H1 --bars 1000`.
+2. Use 64-bit CPython 3.13 (not a free-threaded `3.15t` build). Create the isolated collector environment and install its dependencies: `py -3.13 -m venv .venv-mt5`, then `.venv-mt5\Scripts\python.exe -m pip install -r collector\requirements.txt`.
+3. Start with a small history pull, for example: `.venv-mt5\Scripts\python.exe collector\mt5_readonly.py --symbols EURUSD --timeframes M5 --bars 500`.
+4. Add another pair/timeframe explicitly when ready, for example: `.venv-mt5\Scripts\python.exe collector\mt5_readonly.py --symbols EURUSD,GBPUSD --timeframes M5,H1 --bars 1000`.
 5. Open the dashboard and refresh. It will show successful ingestion records and saved symbol metadata.
 
 The uploaded bars remain in the append-only raw-data table with timestamp interpretation and price basis marked **unverified**. They are not promoted to clean/chart/backtest data until the broker timestamp convention and price basis have been checked. That is intentional: MT5 history timestamps are preserved as source epochs and are not silently labeled UTC. This ingestion step collects research data only; it does not analyze entries or place trades.

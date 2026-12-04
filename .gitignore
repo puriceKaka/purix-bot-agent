@@ -4,6 +4,7 @@
 collector/.env
 .venv/
 **/.venv/
+.venv-mt5/
 node_modules/
 dist/
 build/
