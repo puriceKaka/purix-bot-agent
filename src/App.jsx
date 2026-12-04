@@ -176,6 +176,7 @@ export default function App() {
   const [apiHealth, setApiHealth] = useState(null);
   const [apiStatus, setApiStatus] = useState('checking');
   const [marketSymbols, setMarketSymbols] = useState([]);
+  const [symbolsStatus, setSymbolsStatus] = useState('checking');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState('');
 
@@ -193,9 +194,12 @@ export default function App() {
     }
 
     if (symbolsResult.status === 'fulfilled' && symbolsResult.value?.data_status === 'real') {
-      setMarketSymbols(symbolsResult.value.symbols || []);
+      const symbols = symbolsResult.value.symbols || [];
+      setMarketSymbols(symbols);
+      setSymbolsStatus(symbols.length ? 'available' : 'empty');
     } else {
       setMarketSymbols([]);
+      setSymbolsStatus(symbolsResult.status === 'fulfilled' ? symbolsResult.value?.data_status || 'unavailable' : 'unavailable');
     }
 
     if (showMessage) {
@@ -333,7 +337,7 @@ export default function App() {
                 <div className="market-instrument"><div className="pair-icon">{name?.slice(0, 3) || '—'}</div><div><strong>{name || 'Unnamed symbol'}</strong><small>Instrument from research API</small></div></div>
                 <div className="market-price"><strong>— / —</strong><small>Bars unavailable</small></div>
               </div>;
-            }) : <div className="market-empty"><strong>No market symbols available</strong><span>{apiStatus === 'offline' ? 'FastAPI is not reachable.' : 'The API is connected, but the database has not been configured.'}</span></div>}</div>
+            }) : <div className="market-empty"><strong>No market symbols available</strong><span>{apiStatus === 'offline' ? 'FastAPI is not reachable.' : !apiHealth?.db_reachable ? 'The database is not connected.' : symbolsStatus === 'empty' ? 'The database is connected, but no symbols have been added yet.' : symbolsStatus === 'not_connected' ? 'The API has no database session.' : symbolsStatus === 'unavailable' ? 'The database is connected, but symbol data could not be loaded.' : 'Checking symbol data…'}</span></div>}</div>
             <div className="panel-footnote"><span className={`status-dot ${apiStatus === 'online' && apiHealth?.db_reachable ? 'green' : 'amber'}`} /> {apiStatus === 'offline' ? 'Research API unavailable' : apiHealth?.db_reachable ? 'Research data service connected' : 'No database-backed market data'}</div>
           </article>
         </section>
